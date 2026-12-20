@@ -1,0 +1,25 @@
+# Résultats de build et caches locaux (recréés dans l'image)
+build
+.gradle
+out
+bin
+src/main/java-generated
+.openapi-generator
+
+# Git et éditeurs
+.git
+.gitignore
+.idea
+.vscode
+
+# Fichiers Docker et déploiement, inutiles pour le build
+Dockerfile
+.dockerignore
+docker-compose.yml
+k8s
+values.tpl.yaml
+db
+
+# Divers
+*.md
+*.log
