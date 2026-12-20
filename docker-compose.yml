@@ -22,4 +22,10 @@ services:
       POSTGRES_USER: workshops_user
       POSTGRES_PASSWORD: oc2024
       POSTGRES_DB: workshopsdb
+    volumes:
+      # Les données survivent à "docker compose down" (mais pas à "down -v")
+      - db-data:/var/lib/postgresql/data
     restart: unless-stopped
+
+volumes:
+  db-data:
