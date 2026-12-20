@@ -1,17 +1,25 @@
 services:
 
   app:
+    build: .
     image: workshop-organizer
+    container_name: workshop-organizer-app
     ports:
       - "8080:8080"
     environment:
+      # "db" = nom du service PostgreSQL ci-dessous (résolu par le DNS interne de Docker)
       SPRING_DATASOURCE_URL: "jdbc:postgresql://db:5432/workshopsdb"
       SPRING_DATASOURCE_USERNAME: workshops_user
       SPRING_DATASOURCE_PASSWORD: oc2024
+    depends_on:
+      - db
+    restart: unless-stopped
 
   db:
     image: postgres:13
+    container_name: workshop-organizer-db
     environment:
       POSTGRES_USER: workshops_user
       POSTGRES_PASSWORD: oc2024
       POSTGRES_DB: workshopsdb
+    restart: unless-stopped
