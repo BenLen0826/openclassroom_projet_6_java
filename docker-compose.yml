@@ -12,7 +12,9 @@ services:
       SPRING_DATASOURCE_USERNAME: workshops_user
       SPRING_DATASOURCE_PASSWORD: oc2024
     depends_on:
-      - db
+      db:
+        # On attend que PostgreSQL soit réellement prêt, pas seulement démarré
+        condition: service_healthy
     restart: unless-stopped
 
   db:
@@ -25,6 +27,12 @@ services:
     volumes:
       # Les données survivent à "docker compose down" (mais pas à "down -v")
       - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
     restart: unless-stopped
 
 volumes:
