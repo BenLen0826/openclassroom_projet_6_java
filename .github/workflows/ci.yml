@@ -1,0 +1,231 @@
+# =============================================================================
+# Pipeline CI/CD générique : le MÊME fichier est utilisé par le dépôt Angular
+# et par le dépôt Spring Boot. Le type de projet est détecté automatiquement.
+#
+#   test    -> lance ./run-tests.sh et publie le rapport JUnit
+#   build   -> construit l'image Docker et la pousse sur ghcr.io
+#   release -> semantic-release : version, changelog, release GitHub,
+#              puis ajoute le tag de version (ex : 1.2.3) à l'image Docker
+# =============================================================================
+name: CI
+
+# Quand le pipeline se déclenche
+on:
+  push:
+    branches: ["**"]        # toutes les branches
+    tags-ignore: ["**"]     # pas sur les tags créés par semantic-release
+  pull_request:             # sur chaque pull request
+  workflow_dispatch:        # bouton "Run workflow" dans l'onglet Actions
+
+# Si on pousse deux fois de suite sur la même branche, on annule l'ancien run
+# (sauf sur main, pour ne jamais interrompre une release en cours)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Variables communes à tous les jobs
+env:
+  REGISTRY: ghcr.io
+  # ghcr.io/<propriétaire>/<dépôt> (mis en minuscules plus bas, Docker l'exige)
+  IMAGE_NAME: ${{ github.repository }}
+  NODE_VERSION: "22"
+  JAVA_VERSION: "21"
+
+# Droits par défaut du GITHUB_TOKEN : lecture seule.
+# Chaque job demande uniquement les droits supplémentaires dont il a besoin.
+permissions:
+  contents: read
+
+jobs:
+  # ===========================================================================
+  # Job 1 : tests unitaires
+  # ===========================================================================
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write          # pour publier le rapport de tests dans l'onglet "Checks"
+
+    steps:
+      - name: Récupération du code
+        uses: actions/checkout@v4
+
+      # Même logique de détection que run-tests.sh. Le résultat est rangé
+      # dans une "sortie" du step, réutilisable dans les conditions "if".
+      - name: Détection du type de projet
+        id: detect
+        run: |
+          if [ -f angular.json ]; then
+            echo "project_type=angular" >> "$GITHUB_OUTPUT"
+          elif [ -f build.gradle ]; then
+            echo "project_type=gradle" >> "$GITHUB_OUTPUT"
+          else
+            echo "Type de projet inconnu" && exit 1
+          fi
+
+      # --- Outils selon le type de projet (avec cache des dépendances) ---
+      - name: Installation de Node.js (Angular)
+        if: steps.detect.outputs.project_type == 'angular'
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm           # cache ~/.npm, clé = hash de package-lock.json
+
+      - name: Installation du JDK (Spring Boot)
+        if: steps.detect.outputs.project_type == 'gradle'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle        # cache ~/.gradle, clé = hash des fichiers Gradle
+
+      # --- Lancement des tests via le script commun ---
+      - name: Exécution des tests
+        run: bash ./run-tests.sh
+
+      # --- Publication du rapport (même si les tests ont échoué : always()) ---
+      - name: Rapport de tests dans GitHub
+        if: always()
+        uses: dorny/test-reporter@v2
+        with:
+          name: Rapport de tests (${{ steps.detect.outputs.project_type }})
+          path: test-results/*.xml
+          reporter: java-junit   # format JUnit XML (Karma et Gradle le produisent)
+          fail-on-error: false   # c'est l'étape précédente qui fait échouer le job
+
+      - name: Archivage des rapports (artefact téléchargeable)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 7
+
+  # ===========================================================================
+  # Job 2 : construction et publication de l'image Docker
+  # ===========================================================================
+  build:
+    name: Build image Docker
+    runs-on: ubuntu-latest
+    needs: test              # ne démarre que si les tests sont passés
+    permissions:
+      contents: read
+      packages: write        # pour pousser sur ghcr.io
+    # Sur une pull request on construit l'image (vérification) sans la pousser
+    env:
+      PUSH_IMAGE: ${{ github.event_name != 'pull_request' }}
+
+    steps:
+      - name: Récupération du code
+        uses: actions/checkout@v4
+
+      # Buildx = moteur de build Docker avancé (cache, multi-plateforme...)
+      - name: Préparation de Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Connexion au registre avec le jeton fourni automatiquement par GitHub
+      # (jamais écrit en clair, GitHub le masque dans les logs)
+      - name: Connexion à GitHub Container Registry
+        if: env.PUSH_IMAGE == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Calcule les tags de l'image. Exemple sur la branche main, commit abc1234 :
+      #   ghcr.io/proprietaire/depot:main
+      #   ghcr.io/proprietaire/depot:main-abc1234
+      - name: Calcul des tags et labels de l'image
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix={{branch}}-,enable=${{ github.event_name != 'pull_request' }}
+            type=ref,event=pr
+
+      - name: Construction (et publication) de l'image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ env.PUSH_IMAGE == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # Cache des couches Docker entre deux runs (stocké par GitHub Actions)
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ===========================================================================
+  # Job 3 : release automatique (uniquement sur main)
+  # ===========================================================================
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    needs: [test, build]
+    # Stratégie choisie : automatique à chaque push sur main (après tests
+    # et build réussis), ou à la demande via le bouton "Run workflow".
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    permissions:
+      contents: write        # créer le tag, la release et le commit de version
+      issues: write          # commenter les issues liées à la release
+      pull-requests: write   # commenter les PR liées à la release
+      packages: write        # ajouter le tag de version sur l'image
+
+    steps:
+      - name: Récupération du code (historique complet)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # semantic-release lit tous les commits et tags
+
+      - name: Installation de Node.js (semantic-release est un outil Node)
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # semantic-release lit les commits depuis la dernière version :
+      #   fix: -> 1.0.1   feat: -> 1.1.0   BREAKING CHANGE -> 2.0.0
+      # La configuration propre à chaque projet est dans .releaserc.json
+      - name: semantic-release
+        id: semrel
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npx --yes \
+            -p semantic-release@24 \
+            -p @semantic-release/changelog@6 \
+            -p @semantic-release/git@10 \
+            -p @semantic-release/exec@6 \
+            semantic-release
+
+      # Les étapes suivantes ne s'exécutent que si une nouvelle version a été publiée
+      - name: Connexion à GitHub Container Registry
+        if: steps.semrel.outputs.version != ''
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Préparation de Docker Buildx
+        if: steps.semrel.outputs.version != ''
+        uses: docker/setup-buildx-action@v3
+
+      # On ne reconstruit pas l'image : on ajoute des tags à celle qui a été
+      # construite et testée par le job "build" (main-<sha>).
+      - name: Tag de l'image avec la version sémantique
+        if: steps.semrel.outputs.version != ''
+        env:
+          VERSION: ${{ steps.semrel.outputs.version }}
+        run: |
+          IMAGE="${REGISTRY}/${IMAGE_NAME,,}"          # ,, = mise en minuscules
+          SOURCE="${IMAGE}:main-${GITHUB_SHA::7}"      # 7 premiers caractères du SHA
+          MINOR="${VERSION%.*}"                        # 1.2.3 -> 1.2
+          docker buildx imagetools create \
+            -t "${IMAGE}:${VERSION}" \
+            -t "${IMAGE}:${MINOR}" \
+            -t "${IMAGE}:latest" \
+            "${SOURCE}"
+          echo "Image ${SOURCE} taguée ${VERSION}, ${MINOR} et latest" >> "$GITHUB_STEP_SUMMARY"
