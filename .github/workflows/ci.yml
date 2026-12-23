@@ -49,7 +49,7 @@ jobs:
 
     steps:
       - name: Récupération du code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Même logique de détection que run-tests.sh. Le résultat est rangé
       # dans une "sortie" du step, réutilisable dans les conditions "if".
@@ -67,14 +67,14 @@ jobs:
       # --- Outils selon le type de projet (avec cache des dépendances) ---
       - name: Installation de Node.js (Angular)
         if: steps.detect.outputs.project_type == 'angular'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm           # cache ~/.npm, clé = hash de package-lock.json
 
       - name: Installation du JDK (Spring Boot)
         if: steps.detect.outputs.project_type == 'gradle'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
@@ -87,7 +87,7 @@ jobs:
       # --- Publication du rapport (même si les tests ont échoué : always()) ---
       - name: Rapport de tests dans GitHub
         if: always()
-        uses: dorny/test-reporter@v2
+        uses: dorny/test-reporter@v3
         with:
           name: Rapport de tests (${{ steps.detect.outputs.project_type }})
           path: test-results/*.xml
@@ -96,7 +96,7 @@ jobs:
 
       - name: Archivage des rapports (artefact téléchargeable)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results
           path: test-results/
@@ -118,17 +118,17 @@ jobs:
 
     steps:
       - name: Récupération du code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Buildx = moteur de build Docker avancé (cache, multi-plateforme...)
       - name: Préparation de Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # Connexion au registre avec le jeton fourni automatiquement par GitHub
       # (jamais écrit en clair, GitHub le masque dans les logs)
       - name: Connexion à GitHub Container Registry
         if: env.PUSH_IMAGE == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -139,7 +139,7 @@ jobs:
       #   ghcr.io/proprietaire/depot:main-abc1234
       - name: Calcul des tags et labels de l'image
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
@@ -148,7 +148,7 @@ jobs:
             type=ref,event=pr
 
       - name: Construction (et publication) de l'image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: ${{ env.PUSH_IMAGE == 'true' }}
@@ -176,12 +176,12 @@ jobs:
 
     steps:
       - name: Récupération du code (historique complet)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0     # semantic-release lit tous les commits et tags
 
       - name: Installation de Node.js (semantic-release est un outil Node)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -203,7 +203,7 @@ jobs:
       # Les étapes suivantes ne s'exécutent que si une nouvelle version a été publiée
       - name: Connexion à GitHub Container Registry
         if: steps.semrel.outputs.version != ''
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -211,7 +211,7 @@ jobs:
 
       - name: Préparation de Docker Buildx
         if: steps.semrel.outputs.version != ''
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # On ne reconstruit pas l'image : on ajoute des tags à celle qui a été
       # construite et testée par le job "build" (main-<sha>).
