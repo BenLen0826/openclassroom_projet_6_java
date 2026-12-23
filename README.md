@@ -30,11 +30,16 @@ To compile and run the application locally, follow these steps:
 1. Ensure you have JDK 21 installed.
 2. Clone this repository.
 3. Navigate to the project root directory.
-4. Execute the following command to compile the Java code :
+4. Create your local `.env` file from the template:
+   ```bash
+   cp .env.exemple .env
+   ```
+   Edit `.env` to set your own values, in particular `POSTGRES_PASSWORD` (see [Configuration](#configuration)). This file contains credentials: it is ignored by Git and must never be committed.
+5. Execute the following command to compile the Java code :
    ```bash
    ./gradlew clean compileJava
    ```
-5. To run the application locally, either:
+6. To run the application locally, with a PostgreSQL database listening on `localhost:5432`, either:
    Execute the main method in the Application class from your IDE.
    Use the Spring Boot Gradle Plugin :
    ```bash
@@ -42,10 +47,10 @@ To compile and run the application locally, follow these steps:
    ```
    For production, package the application as WAR and use a tomcat server
 
-To run correctly the application with docker after you building it with tag workshop-organizer, run the following
+To run the application with Docker, create the `.env` file as described in step 4, then build the image and start the containers:
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
 
 ## Configuration
@@ -55,6 +60,14 @@ You can configure the application with these environment variables
 - SPRING_DATASOURCE_URL: JDBC URI for DB access (ex. jdbc:postgresql://db:5432/mydatabase)
 - SPRING_DATASOURCE_USERNAME: Database user name used by the application
 - SPRING_DATASOURCE_PASSWORD: Database user password used by the application
+
+For local runs and Docker Compose, the datasource settings are built from the values in the `.env` file, read from the project root. The `SPRING_DATASOURCE_*` variables take precedence when they are set.
+
+- POSTGRES_USER: Database user name, used by both PostgreSQL and the application
+- POSTGRES_PASSWORD: Database user password, used by both PostgreSQL and the application
+- POSTGRES_DB: Name of the database created on first startup
+
+PostgreSQL only reads these values when the `db-data` volume is first created. Changing them in `.env` afterwards does not update an existing database: either change them in PostgreSQL too, or recreate the volume with `docker compose down -v` (**this deletes all data**).
 
 ## Testing
 

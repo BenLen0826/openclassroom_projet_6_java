@@ -23,3 +23,6 @@ db
 # Divers
 *.md
 *.log
+
+# Identifiants locaux
+.env

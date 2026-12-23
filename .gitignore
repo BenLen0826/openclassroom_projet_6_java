@@ -42,3 +42,6 @@ java-generated/
 
 ### Rapports JUnit generes par run-tests.sh ###
 /test-results
+
+### Variables d'environnement locales (identifiants) ###
+.env
