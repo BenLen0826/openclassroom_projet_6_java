@@ -39,3 +39,6 @@ out/
 ### OpenAPI Generator ###
 .openapi-generator/
 java-generated/
+
+### Rapports JUnit generes par run-tests.sh ###
+/test-results
